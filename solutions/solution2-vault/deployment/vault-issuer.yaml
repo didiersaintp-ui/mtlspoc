@@ -1,0 +1,65 @@
+---
+# Secret containing Vault token for cert-manager
+apiVersion: v1
+kind: Secret
+metadata:
+  name: vault-token
+  namespace: mtls-solution2
+type: Opaque
+stringData:
+  token: "root"  # Replace with actual token from init-vault.sh
+
+---
+# Vault Issuer for cert-manager
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: vault-issuer
+  namespace: mtls-solution2
+spec:
+  vault:
+    server: http://vault.mtls-solution2.svc.cluster.local:8200
+    path: pki_devices/sign/device-cert
+    auth:
+      tokenSecretRef:
+        name: vault-token
+        key: token
+
+---
+# Alternative: Use Kubernetes auth (recommended for production)
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: vault-issuer-k8s-auth
+  namespace: mtls-solution2
+spec:
+  vault:
+    server: http://vault.mtls-solution2.svc.cluster.local:8200
+    path: pki_devices/sign/device-cert
+    auth:
+      kubernetes:
+        mountPath: /v1/auth/kubernetes
+        role: cert-manager
+        serviceAccountRef:
+          name: cert-manager
+
+---
+# Example Certificate (for testing)
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: test-device-cert
+  namespace: mtls-solution2
+spec:
+  secretName: test-device-tls
+  duration: 24h  # 24 hours
+  renewBefore: 1h  # Renew 1 hour before expiry
+  subject:
+    organizations:
+      - mTLS POC
+  commonName: test-device-001.device.mtls-demo.azure
+  dnsNames:
+    - test-device-001.device.mtls-demo.azure
+  issuerRef:
+    name: vault-issuer
+    kind: Issuer

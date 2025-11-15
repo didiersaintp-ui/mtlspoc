@@ -1,0 +1,72 @@
+# Terraform
+*.tfstate
+*.tfstate.*
+.terraform/
+.terraform.lock.hcl
+*.tfvars
+!terraform.tfvars.example
+
+# Vault
+vault-keys.json
+vault-token.sh
+*.csr
+*.crt
+*.pem
+*.key
+root_ca.crt
+device_ca.csr
+device_ca_signed.crt
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+env/
+*.egg-info/
+
+# .NET
+bin/
+obj/
+*.user
+*.suo
+*.cache
+.vs/
+*.log
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Test results
+testing/comparison-scripts/results/
+*.json
+!package.json
+
+# Kubernetes
+*.kubeconfig
+
+# Secrets (be extra careful!)
+*secret*
+*password*
+*token*
+!*secret*.example
+!*token*.example
+
+# Logs
+*.log
+logs/
+
+# Temporary files
+tmp/
+temp/
+*.tmp

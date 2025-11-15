@@ -1,0 +1,189 @@
+---
+# Namespace
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: mtls-solution2
+
+---
+# ServiceAccount for Vault
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: vault
+  namespace: mtls-solution2
+
+---
+# ConfigMap for Vault configuration
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: vault-config
+  namespace: mtls-solution2
+data:
+  vault.hcl: |
+    ui = true
+
+    listener "tcp" {
+      address = "[::]:8200"
+      cluster_address = "[::]:8201"
+      tls_disable = 1  # Enable TLS in production!
+    }
+
+    storage "raft" {
+      path = "/vault/data"
+    }
+
+    api_addr = "http://vault.mtls-solution2.svc.cluster.local:8200"
+    cluster_addr = "http://vault.mtls-solution2.svc.cluster.local:8201"
+
+    # Telemetry for Prometheus
+    telemetry {
+      prometheus_retention_time = "30s"
+      disable_hostname = true
+      unauthenticated_metrics_access = true
+    }
+
+    # Auto-unseal with Azure Key Vault (configure with actual values)
+    # seal "azurekeyvault" {
+    #   tenant_id      = "<azure-tenant-id>"
+    #   vault_name     = "mtlspoc-dev-kv"
+    #   key_name       = "vault-unseal-key"
+    # }
+
+---
+# StatefulSet for Vault
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: vault
+  namespace: mtls-solution2
+  labels:
+    app: vault
+    solution: vault-certmanager
+spec:
+  serviceName: vault
+  replicas: 1  # Single instance for POC, use 3 for HA
+  selector:
+    matchLabels:
+      app: vault
+  template:
+    metadata:
+      labels:
+        app: vault
+        solution: vault-certmanager
+    spec:
+      serviceAccountName: vault
+      containers:
+        - name: vault
+          image: hashicorp/vault:1.15
+          command:
+            - vault
+            - server
+            - -config=/vault/config/vault.hcl
+          env:
+            - name: VAULT_ADDR
+              value: "http://127.0.0.1:8200"
+            - name: VAULT_API_ADDR
+              value: "http://vault.mtls-solution2.svc.cluster.local:8200"
+            - name: SKIP_CHOWN
+              value: "true"
+            - name: SKIP_SETCAP
+              value: "true"
+          ports:
+            - name: http
+              containerPort: 8200
+              protocol: TCP
+            - name: cluster
+              containerPort: 8201
+              protocol: TCP
+            - name: metrics
+              containerPort: 9102
+              protocol: TCP
+          volumeMounts:
+            - name: vault-config
+              mountPath: /vault/config
+            - name: vault-data
+              mountPath: /vault/data
+          livenessProbe:
+            httpGet:
+              path: /v1/sys/health?standbyok=true&uninitcode=204&sealedcode=204
+              port: 8200
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /v1/sys/health?standbyok=true&uninitcode=204&sealedcode=204
+              port: 8200
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            capabilities:
+              add:
+                - IPC_LOCK
+      volumes:
+        - name: vault-config
+          configMap:
+            name: vault-config
+  volumeClaimTemplates:
+    - metadata:
+        name: vault-data
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 10Gi
+
+---
+# Service for Vault
+apiVersion: v1
+kind: Service
+metadata:
+  name: vault
+  namespace: mtls-solution2
+  labels:
+    app: vault
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 8200
+      targetPort: 8200
+      protocol: TCP
+    - name: cluster
+      port: 8201
+      targetPort: 8201
+      protocol: TCP
+    - name: metrics
+      port: 9102
+      targetPort: 9102
+      protocol: TCP
+  selector:
+    app: vault
+
+---
+# Headless service for StatefulSet
+apiVersion: v1
+kind: Service
+metadata:
+  name: vault-headless
+  namespace: mtls-solution2
+spec:
+  clusterIP: None
+  ports:
+    - name: http
+      port: 8200
+      targetPort: 8200
+    - name: cluster
+      port: 8201
+      targetPort: 8201
+  selector:
+    app: vault

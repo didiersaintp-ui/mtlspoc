@@ -1,0 +1,217 @@
+---
+# ServiceAccount for SPIRE Server
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: spire-server
+  namespace: mtls-solution1
+
+---
+# ClusterRole for SPIRE Server
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: spire-server-cluster-role
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["tokenreviews"]
+    verbs: ["create"]
+
+---
+# ClusterRoleBinding
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: spire-server-cluster-role-binding
+subjects:
+  - kind: ServiceAccount
+    name: spire-server
+    namespace: mtls-solution1
+roleRef:
+  kind: ClusterRole
+  name: spire-server-cluster-role
+  apiGroup: rbac.authorization.k8s.io
+
+---
+# ConfigMap for SPIRE Server
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: spire-server
+  namespace: mtls-solution1
+data:
+  server.conf: |
+    server {
+      bind_address = "0.0.0.0"
+      bind_port = "8081"
+      trust_domain = "mtls-demo.azure"
+      data_dir = "/run/spire/data"
+      log_level = "INFO"
+
+      ca_ttl = "24h"
+      default_x509_svid_ttl = "1h"  # Short-lived certificates!
+    }
+
+    plugins {
+      DataStore "sql" {
+        plugin_data {
+          database_type = "sqlite3"
+          connection_string = "/run/spire/data/datastore.sqlite3"
+        }
+      }
+
+      NodeAttestor "k8s_psat" {
+        plugin_data {
+          clusters = {
+            "mtls-demo-cluster" = {
+              service_account_allow_list = ["mtls-solution1:spire-agent"]
+            }
+          }
+        }
+      }
+
+      KeyManager "memory" {
+        plugin_data {}
+      }
+
+      Notifier "k8sbundle" {
+        plugin_data {
+          namespace = "mtls-solution1"
+        }
+      }
+    }
+
+    health_checks {
+      listener_enabled = true
+      bind_address = "0.0.0.0"
+      bind_port = "8080"
+      live_path = "/live"
+      ready_path = "/ready"
+    }
+
+    telemetry {
+      Prometheus {
+        port = 9988
+      }
+    }
+
+---
+# StatefulSet for SPIRE Server
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: spire-server
+  namespace: mtls-solution1
+  labels:
+    app: spire-server
+    solution: spiffe-spire
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: spire-server
+  serviceName: spire-server
+  template:
+    metadata:
+      labels:
+        app: spire-server
+        solution: spiffe-spire
+    spec:
+      serviceAccountName: spire-server
+      containers:
+        - name: spire-server
+          image: ghcr.io/spiffe/spire-server:1.9.0
+          args:
+            - -config
+            - /run/spire/config/server.conf
+          ports:
+            - containerPort: 8081
+              name: grpc
+              protocol: TCP
+            - containerPort: 8080
+              name: healthz
+              protocol: TCP
+            - containerPort: 9988
+              name: metrics
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /live
+              port: 8080
+            initialDelaySeconds: 15
+            periodSeconds: 60
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          volumeMounts:
+            - name: spire-config
+              mountPath: /run/spire/config
+              readOnly: true
+            - name: spire-data
+              mountPath: /run/spire/data
+          resources:
+            requests:
+              cpu: 200m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+      volumes:
+        - name: spire-config
+          configMap:
+            name: spire-server
+  volumeClaimTemplates:
+    - metadata:
+        name: spire-data
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+
+---
+# Service for SPIRE Server
+apiVersion: v1
+kind: Service
+metadata:
+  name: spire-server
+  namespace: mtls-solution1
+  labels:
+    app: spire-server
+spec:
+  type: ClusterIP
+  ports:
+    - name: grpc
+      port: 8081
+      targetPort: 8081
+      protocol: TCP
+    - name: metrics
+      port: 9988
+      targetPort: 9988
+      protocol: TCP
+  selector:
+    app: spire-server
+
+---
+# Service for health checks
+apiVersion: v1
+kind: Service
+metadata:
+  name: spire-server-health
+  namespace: mtls-solution1
+spec:
+  type: ClusterIP
+  ports:
+    - name: healthz
+      port: 8080
+      targetPort: 8080
+      protocol: TCP
+  selector:
+    app: spire-server

@@ -1,0 +1,38 @@
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: mtls-solution1
+  labels:
+    name: mtls-solution1
+    solution: spiffe-spire
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: mtls-solution2
+  labels:
+    name: mtls-solution2
+    solution: vault-certmanager
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: mtls-solution3
+  labels:
+    name: mtls-solution3
+    solution: ejbca-certmanager
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+  labels:
+    name: monitoring
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cert-manager
+  labels:
+    name: cert-manager

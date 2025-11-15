@@ -1,0 +1,140 @@
+# Prometheus Helm values for mTLS POC monitoring
+
+alertmanager:
+  enabled: true
+
+prometheus:
+  prometheusSpec:
+    retention: 7d
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 20Gi
+
+    # Service monitors for our mTLS solutions
+    serviceMonitorSelectorNilUsesHelmValues: false
+
+    # Additional scrape configs for custom metrics
+    additionalScrapeConfigs:
+      # SPIRE metrics
+      - job_name: 'spire-server'
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names:
+                - mtls-solution1
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_label_app]
+            regex: spire-server
+            action: keep
+          - source_labels: [__meta_kubernetes_pod_name]
+            target_label: pod
+          - source_labels: [__meta_kubernetes_namespace]
+            target_label: namespace
+
+      # Vault metrics
+      - job_name: 'vault'
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names:
+                - mtls-solution2
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_label_app]
+            regex: vault
+            action: keep
+
+      # Backend API metrics (all solutions)
+      - job_name: 'mtls-backend'
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names:
+                - mtls-solution1
+                - mtls-solution2
+                - mtls-solution3
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_label_app]
+            regex: mtls-backend
+            action: keep
+          - source_labels: [__meta_kubernetes_namespace]
+            target_label: solution
+
+grafana:
+  enabled: true
+  adminPassword: "admin123"  # Change in production!
+
+  persistence:
+    enabled: true
+    size: 10Gi
+
+  datasources:
+    datasources.yaml:
+      apiVersion: 1
+      datasources:
+        - name: Prometheus
+          type: prometheus
+          url: http://prometheus-operated:9090
+          access: proxy
+          isDefault: true
+
+  dashboardProviders:
+    dashboardproviders.yaml:
+      apiVersion: 1
+      providers:
+        - name: 'default'
+          orgId: 1
+          folder: ''
+          type: file
+          disableDeletion: false
+          editable: true
+          options:
+            path: /var/lib/grafana/dashboards/default
+
+  dashboards:
+    default:
+      mtls-comparison:
+        json: |
+          {
+            "dashboard": {
+              "title": "mTLS Solutions Comparison",
+              "panels": [
+                {
+                  "title": "Request Latency (p95)",
+                  "targets": [
+                    {
+                      "expr": "histogram_quantile(0.95, rate(http_request_duration_seconds_bucket[5m]))",
+                      "legendFormat": "{{solution}}"
+                    }
+                  ]
+                },
+                {
+                  "title": "Throughput (req/s)",
+                  "targets": [
+                    {
+                      "expr": "rate(http_requests_total[5m])",
+                      "legendFormat": "{{solution}}"
+                    }
+                  ]
+                },
+                {
+                  "title": "Certificate Operations",
+                  "targets": [
+                    {
+                      "expr": "rate(certificate_operations_total[5m])",
+                      "legendFormat": "{{operation}} - {{solution}}"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+
+nodeExporter:
+  enabled: true
+
+kubeStateMetrics:
+  enabled: true
